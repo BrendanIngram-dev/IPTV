@@ -242,12 +242,15 @@ const Icons = {
   Check: () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>,
   Lock: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>,
   Unlock: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg>,
-  Fullscreen: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+  Fullscreen: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>,
+  Pin: () => <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>,
+  Download: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>,
 };
 
-const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality, videoRef, setIsPlaying, dataSaver, videoFit }: any) => {
+  const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality, videoRef, setIsPlaying, dataSaver, videoFit }: any) => {
   const hlsRef = useRef(null);
   const [indicator, setIndicator] = useState<{type: 'play'|'pause', id: number} | null>(null);
+  const [buffering, setBuffering] = useState(false);
 
   useEffect(() => {
     if (!(window as any).Hls) {
@@ -270,19 +273,51 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
       if (!video) return;
 
       onStatus('BUFFERING');
+      setBuffering(true);
       setAvailableQualities([]);
 
       if (hlsRef.current) hlsRef.current.destroy();
 
       if ((window as any).Hls && (window as any).Hls.isSupported()) {
         const Hls = (window as any).Hls;
-        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          backbufferLength: Infinity,
+          maxBufferLength: 60,
+          maxMaxBufferLength: 120,
+          maxBufferSize: 120 * 1000 * 1000,
+          maxBufferHole: 1,
+          startLevel: 0,
+          startFragPrefetch: true,
+          liveSyncDuration: 30,
+          liveMaxLatencyDuration: 60,
+          fragLoadingTimeOut: 30000,
+          manifestLoadingTimeOut: 30000,
+          levelLoadingTimeOut: 30000,
+          enableSoftwareAES: true,
+          abrEwmaFastLive: 3,
+          abrEwmaSlowLive: 9,
+          abrEwmaFastVod: 3,
+          abrEwmaSlowVod: 9,
+          abrBandWidthUpFactor: 0.5,
+          abrBandWidthDownFactor: 0.5,
+          abrMaxWithRealBitrate: true,
+          maxStarvationDelay: 10,
+          maxLoadingDelay: 10,
+        });
         hlsRef.current = hls;
 
         hls.loadSource(channel.url);
         hls.attachMedia(video);
 
+        let stallRetries = 0;
+
         hls.on(Hls.Events.MANIFEST_PARSED, (e: any, data: any) => {
+          const startLevel = dataSaver ? 0 : 0;
+          hls.currentLevel = startLevel;
+
+          setBuffering(false);
           video.play().then(() => {
             onStatus('PLAYING');
             setIsPlaying(true);
@@ -302,15 +337,38 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
           setAvailableQualities([{ id: -1, label: 'Auto (Adaptive)' }, ...levels]);
         });
 
+        const handleBufferStall = () => {
+          onStatus('BUFFERING');
+          if (stallRetries < 3) {
+            stallRetries++;
+            const newLevel = Math.max(0, (hls.currentLevel || 0) - 1);
+            hls.currentLevel = newLevel;
+            if (video.buffered.length > 0) {
+              const end = video.buffered.end(video.buffered.length - 1);
+              if (video.currentTime < end - 0.5) {
+                video.currentTime = end - 0.5;
+              }
+            }
+          } else {
+            hls.startLoad();
+          }
+        };
+
         hls.on(Hls.Events.ERROR, (event: any, data: any) => {
+          if (data.type === Hls.ErrorTypes.BUFFER_ERROR) {
+            if (data.details === 'buffer-stalled' || data.details === 'buffer-nothing-to-offer') {
+              handleBufferStall();
+              return;
+            }
+          }
           if (data.fatal) {
             switch (data.type) {
               case Hls.ErrorTypes.NETWORK_ERROR:
-                console.warn('Network error, trying to recover...');
+                console.warn('Network error, reloading...');
                 hls.startLoad();
                 break;
               case Hls.ErrorTypes.MEDIA_ERROR:
-                console.warn('Media error, trying to recover...');
+                console.warn('Media error, recovering...');
                 hls.recoverMediaError();
                 break;
               default:
@@ -318,11 +376,19 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
                 hls.destroy();
                 break;
             }
+          } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
           }
+        });
+
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          stallRetries = 0;
+          setBuffering(false);
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = channel.url;
         video.addEventListener('loadedmetadata', () => {
+          setBuffering(false);
           video.play().then(() => {
             onStatus('PLAYING');
             setIsPlaying(true);
@@ -348,6 +414,7 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
     const handlePlay = () => { 
        setIsPlaying(true); 
        onStatus('PLAYING'); 
+       setBuffering(false);
        setIndicator({type: 'play', id: Date.now()}); 
        setTimeout(() => setIndicator(null), 600);
     };
@@ -357,11 +424,17 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
        setIndicator({type: 'pause', id: Date.now()}); 
        setTimeout(() => setIndicator(null), 600);
     };
+    const handleWaiting = () => { setBuffering(true); onStatus('BUFFERING'); };
+    const handleCanPlay = () => { setBuffering(false); };
     vid.addEventListener('play', handlePlay);
     vid.addEventListener('pause', handlePause);
+    vid.addEventListener('waiting', handleWaiting);
+    vid.addEventListener('canplay', handleCanPlay);
     return () => {
       vid.removeEventListener('play', handlePlay);
       vid.removeEventListener('pause', handlePause);
+      vid.removeEventListener('waiting', handleWaiting);
+      vid.removeEventListener('canplay', handleCanPlay);
     }
   }, [videoRef, setIsPlaying, onStatus]);
 
@@ -379,6 +452,7 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
         crossOrigin="anonymous"
         autoPlay
         playsInline
+        preload="auto"
         onClick={(e) => {
           const target = e.target as HTMLVideoElement;
           target.paused ? target.play() : target.pause()
@@ -388,6 +462,14 @@ const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality,
         <div key={indicator.id} className="absolute inset-0 flex items-center justify-center pointer-events-none z-[100] animate-in zoom-in slide-in-from-bottom-2 fade-in duration-300">
           <div className="w-24 h-24 bg-black/50 backdrop-blur-xl border border-white/10 rounded-full flex items-center justify-center text-white scale-110 shadow-[0_0_50px_rgba(0,0,0,0.5)] opacity-0 animate-[ping_0.6s_ease-out_forwards]">
              {indicator.type === 'play' ? <Icons.Play /> : <Icons.Pause />}
+          </div>
+        </div>
+      )}
+      {buffering && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[90]">
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-10 h-10 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+            <span className="text-xs text-white/60 font-medium tracking-wider uppercase">Buffering...</span>
           </div>
         </div>
       )}
@@ -616,6 +698,12 @@ export default function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  // TV Mode Detection
+  const isTvMode = useMemo(() => {
+    return !!((window as any).electronAPI?.isElectron)
+      || /SMART-TV|WebTV|Tizen|WebOS|NetCast|PlayStation|Xbox|BRAVIA|LGTV|Viera/i.test(navigator.userAgent);
+  }, []);
+
   // Settings & Tools States
   const [showSettings, setShowSettings] = useState(false);
   const [availableQualities, setAvailableQualities] = useState<any>([]);
@@ -634,8 +722,61 @@ export default function App() {
   const [autoResume, setAutoResume] = useState(() => getCookie('streamos_autoResume', true));
   const [dataSaver, setDataSaver] = useState(() => getCookie('streamos_dataSaver', false));
   const [videoFit, setVideoFit] = useState(() => getCookie('streamos_videoFit', 'contain'));
+  const [bufferPercent, setBufferPercent] = useState(0);
+  const [isLiveStream, setIsLiveStream] = useState(false);
   const [healthCache, setHealthCache] = useState<any>({});
+  const [blockedChannels, setBlockedChannels] = useState<Set<string>>(() => { try { return (getCookie('streamos_blocked', []) || []).reduce((set: Set<string>, id: string) => { set.add(id); return set; }, new Set<string>()); } catch { return new Set(); } });
+  const [hideGeoBlocked, setHideGeoBlocked] = useState(() => getCookie('streamos_hideBlocked', true));
+  const PROFILE_NAMES_DEFAULTS = ['Brendan TV', 'Claudia TV', 'Gia TV', 'Aurelio TV'];
+  const [profileNames, setProfileNames] = useState<string[]>(() => getCookie('streamos_profiles', PROFILE_NAMES_DEFAULTS));
+
+  // channelId -> { profiles: string[], name: string }
+  // name is stored alongside profiles so pins survive playlist changes
+  const [channelProfiles, setChannelProfiles] = useState<Record<string, { profiles: string[], name: string }>>(() => {
+    const existing = getCookie('streamos_channelProfiles', null);
+    if (existing) {
+      const values = Object.values(existing);
+      if (values.length > 0) {
+        const first = values[0];
+        // Old flat format: string[]
+        if (Array.isArray(first)) {
+          const migrated: Record<string, { profiles: string[], name: string }> = {};
+          for (const [id, profiles] of Object.entries(existing)) {
+            migrated[id] = { profiles: profiles as string[], name: '' };
+          }
+          return migrated;
+        }
+      }
+      return existing as Record<string, { profiles: string[], name: string }>;
+    }
+    const oldPinned: string[] = getCookie('streamos_pinned', []);
+    if (oldPinned.length > 0) {
+      const m: Record<string, { profiles: string[], name: string }> = {};
+      for (const id of oldPinned) m[id] = { profiles: [PROFILE_NAMES_DEFAULTS[0]], name: '' };
+      return m;
+    }
+    return {};
+  });
+  console.log('[StreamOS] Loaded channelProfiles:', Object.keys(channelProfiles).length, 'entries');
+
+  const pinnedChannels = useMemo(() => {
+    return new Set(Object.keys(channelProfiles).filter(id => (channelProfiles[id]?.profiles?.length ?? 0) > 0));
+  }, [channelProfiles]);
+  const [workingChannels, setWorkingChannels] = useState<Set<string>>(() => new Set(getCookie('streamos_working', [])));
+  const [failedSources, setFailedSources] = useState<Set<string>>(() => new Set(getCookie('streamos_failed', [])));
+  const [sourceErrors, setSourceErrors] = useState<Record<string, string>>(() => ({}));
   
+  // Pin Profile Popover State
+  const [pinPopover, setPinPopover] = useState<{ id: string; name: string; top: number; left: number } | null>(null);
+  const pinPopoverRef = useRef<HTMLDivElement>(null);
+  const [showNewProfile, setShowNewProfile] = useState(false);
+  const [newProfileInput, setNewProfileInput] = useState('');
+
+  // EPG (Electronic Program Guide) State
+  const [epgCache, setEpgCache] = useState<Record<string, any[]>>({});
+  const [epgLoading, setEpgLoading] = useState(false);
+  const EPG_URL = 'https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/UK_guide.xml.gz';
+
   // Mobile Features State
   const [isScreenLocked, setIsScreenLocked] = useState(false);
   const lastTapRef = useRef<{time: number, x: number}>({time: 0, x: 0});
@@ -657,8 +798,134 @@ export default function App() {
       * { -webkit-tap-highlight-color: transparent; } 
       .prevent-select { -webkit-user-select: none; user-select: none; }
     </style>`);
-    return () => { document.head.removeChild(styleSheet); };
+    // EPG bar styles
+    const epgStyle = document.createElement('style');
+    epgStyle.textContent = `
+      @keyframes epg-progress { from { width: 0%; } to { width: 100%; } }
+      .epg-bar {
+        background: linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.85) 100%);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-top: 1px solid rgba(255,255,255,0.06);
+      }
+      .epg-progress-track {
+        background: rgba(255,255,255,0.08);
+        border-radius: 2px;
+        overflow: hidden;
+        height: 3px;
+      }
+      .epg-progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #4ade80, #22d3ee);
+        border-radius: 2px;
+        transition: width 1s linear;
+      }
+    `;
+    document.head.appendChild(epgStyle);
+    return () => { document.head.removeChild(styleSheet); document.head.removeChild(epgStyle); };
   }, []);
+
+  // Normalize channel name for EPG matching
+  const normalizeEPGName = (name: string): string => {
+    return name
+      .replace(/\s*(HD|FHD|UHD|4K|UK|US)\s*$/i, '')
+      .replace(/\[.*?\]/g, '')
+      .replace(/\(.*?\)/g, '')
+      .trim();
+  };
+
+  // Fetch EPG data on mount
+  useEffect(() => {
+    const fetchEPG = async () => {
+      try {
+        setEpgLoading(true);
+        const response = await fetch(EPG_URL);
+        if (!response.ok) throw new Error(`EPG fetch failed: ${response.status}`);
+        const blob = await response.blob();
+        let text: string;
+        try {
+          const ds = new DecompressionStream('gzip');
+          const stream = blob.stream().pipeThrough(ds);
+          text = await new Response(stream).text();
+        } catch {
+          text = await blob.text();
+        }
+        const parser = new DOMParser();
+        const xmlDoc = parser.parseFromString(text, 'text/xml');
+        const channelElements = xmlDoc.querySelectorAll('channel');
+        const programmeElements = xmlDoc.querySelectorAll('programme');
+        const channelIdToNames: Record<string, string[]> = {};
+        channelElements.forEach(ch => {
+          const id = ch.getAttribute('id');
+          if (id) {
+            channelIdToNames[id] = [];
+            ch.querySelectorAll('display-name').forEach(dn => {
+              const name = dn.textContent?.trim();
+              if (name) channelIdToNames[id].push(name);
+            });
+          }
+        });
+        const parseXMLTVDate = (str: string): number => {
+          const m = str.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/);
+          if (!m) return NaN;
+          const ds = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] ? m[7].slice(0, 3) + ':' + m[7].slice(3) : ''}`;
+          return new Date(ds).getTime();
+        };
+        const epg: Record<string, any[]> = {};
+        programmeElements.forEach(prog => {
+          const channelId = prog.getAttribute('channel');
+          const startStr = prog.getAttribute('start');
+          const stopStr = prog.getAttribute('stop');
+          const titleEl = prog.querySelector('title');
+          const descEl = prog.querySelector('desc');
+          if (!channelId || !startStr || !titleEl) return;
+          const title = titleEl.textContent?.trim() || 'Unknown';
+          const desc = descEl?.textContent?.trim() || '';
+          const start = parseXMLTVDate(startStr);
+          const stop = stopStr ? parseXMLTVDate(stopStr) : start + 3600000;
+          if (isNaN(start)) return;
+          const names = channelIdToNames[channelId];
+          if (names) {
+            names.forEach(n => {
+              const key = normalizeEPGName(n);
+              if (!epg[key]) epg[key] = [];
+              epg[key].push({ title, desc, start, stop });
+            });
+          }
+        });
+        Object.keys(epg).forEach(key => { epg[key].sort((a, b) => a.start - b.start); });
+        setEpgCache(epg);
+        setEpgLoading(false);
+      } catch (e) {
+        console.error('EPG load error:', e);
+        setEpgLoading(false);
+      }
+    };
+    fetchEPG();
+  }, []);
+
+  // Track buffer progress from video element
+  useEffect(() => {
+    setBufferPercent(0);
+    setIsLiveStream(false);
+    const vid = videoRef.current;
+    if (!vid || !activeChannel) return;
+    const updateBuffer = () => {
+      if (!vid.buffered || vid.buffered.length === 0) return;
+      const end = vid.buffered.end(vid.buffered.length - 1);
+      const live = !isFinite(vid.duration) || vid.duration <= 0;
+      setIsLiveStream(live);
+      if (!live) {
+        setBufferPercent(Math.round((end / vid.duration) * 100));
+      } else {
+        const secs = Math.round(end - vid.currentTime);
+        if (secs >= 0) setBufferPercent(Math.min(secs, 999));
+      }
+    };
+    vid.addEventListener('progress', updateBuffer);
+    const interval = setInterval(updateBuffer, 1000);
+    return () => { vid.removeEventListener('progress', updateBuffer); clearInterval(interval); };
+  }, [activeChannel]);
 
   useEffect(() => { setCookie('streamos_sources', sources); }, [sources]);
   useEffect(() => { setCookie('streamos_filters', filters); }, [filters]);
@@ -670,8 +937,66 @@ export default function App() {
   useEffect(() => { setCookie('streamos_videoFit', videoFit); }, [videoFit]);
   useEffect(() => { setCookie('streamos_activeChannel', activeChannel); }, [activeChannel]);
   useEffect(() => { setCookie('streamos_selectedQuality', selectedQuality); }, [selectedQuality]);
+  useEffect(() => { setCookie('streamos_blocked', Array.from(blockedChannels)); }, [blockedChannels]);
+  useEffect(() => { setCookie('streamos_hideBlocked', hideGeoBlocked); }, [hideGeoBlocked]);
+  useEffect(() => { setCookie('streamos_profiles', profileNames); }, [profileNames]);
+  useEffect(() => { setCookie('streamos_channelProfiles', channelProfiles); }, [channelProfiles]);
+  useEffect(() => { setCookie('streamos_working', Array.from(workingChannels)); }, [workingChannels]);
+  useEffect(() => { setCookie('streamos_failed', Array.from(failedSources)); }, [failedSources]);
 
+  // Close pin popover on outside click
+  useEffect(() => {
+    if (!pinPopover) return;
+    const handler = (e: MouseEvent) => {
+      if (pinPopoverRef.current && !pinPopoverRef.current.contains(e.target as Node)) {
+        setPinPopover(null);
+        setShowNewProfile(false);
+        setNewProfileInput('');
+      }
+    };
+    document.addEventListener('click', handler, true);
+    return () => document.removeEventListener('click', handler, true);
+  }, [pinPopover]);
 
+  useEffect(() => {
+    if (playerStatus === 'PLAYING' && activeChannel) {
+      setWorkingChannels(prev => {
+        if (prev.has(activeChannel.id)) return prev;
+        const next = new Set(prev);
+        next.add(activeChannel.id);
+        return next;
+      });
+    }
+    if (playerStatus === 'STREAM UNAVAILABLE' && activeChannel) {
+      setBlockedChannels(prev => {
+        if (prev.has(activeChannel.id)) return prev;
+        const next = new Set(prev);
+        next.add(activeChannel.id);
+        return next;
+      });
+    }
+  }, [playerStatus, activeChannel]);
+
+  // Purge blocked channels from cache on mount
+  useEffect(() => {
+    if (blockedChannels.size > 0 && Object.keys(sourceCache).length > 0) {
+      const blocked = blockedChannels;
+      const newCache = { ...sourceCache };
+      let didPurge = false;
+      Object.keys(newCache).forEach(srcId => {
+        const before = newCache[srcId].length;
+        newCache[srcId] = newCache[srcId].filter((ch: any) => !blocked.has(ch.id));
+        if (newCache[srcId].length !== before) didPurge = true;
+      });
+      if (didPurge) {
+        setSourceCache(newCache);
+        setBlockedChannels(new Set());
+        if (activeChannel && blocked.has(activeChannel.id)) {
+          setActiveChannel(null);
+        }
+      }
+    }
+  }, []);
 
   const fetchWithFallback = async (url: string) => {
     try {
@@ -691,11 +1016,13 @@ export default function App() {
   useEffect(() => {
     const syncPlaylists = async () => {
       const activeSources = sources.filter(s => s.active);
-      const toFetch = activeSources.filter(s => !sourceCache[s.id]);
+      const toFetch = activeSources.filter(s => !sourceCache[s.id] && !failedSources.has(s.id));
       if (toFetch.length === 0) return;
 
       setLoadingState(true);
       const newCacheData = {};
+      const newFailed = new Set(failedSources);
+      const newErrors = { ...sourceErrors };
 
       await Promise.all(toFetch.map(async (source) => {
         try {
@@ -713,6 +1040,8 @@ export default function App() {
               const categoryMatch = line.match(/group-title="([^"]*)"/i);
               const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
               const languageMatch = line.match(/tvg-language="([^"]*)"/i);
+              const tvgIdMatch = line.match(/tvg-id="([^"]*)"/i);
+              const tvgNameMatch = line.match(/tvg-name="([^"]*)"/i);
 
               let rawCode = countryMatch ? countryMatch[1].split(/[,;]/)[0].trim().toUpperCase() : '';
               if (!rawCode && categoryMatch) {
@@ -733,7 +1062,9 @@ export default function App() {
                 rawCode,
                 category,
                 language,
-                logo
+                logo,
+                tvgId: tvgIdMatch ? tvgIdMatch[1].trim() : null,
+                tvgName: tvgNameMatch ? tvgNameMatch[1].trim() : null,
               };
             } else if (line && !line.startsWith('#')) {
               if (currentChan) {
@@ -743,30 +1074,63 @@ export default function App() {
               }
             }
           }
-          newCacheData[source.id] = parsedChannels;
-        } catch (e) {
+          if (parsedChannels.length > 0) {
+            newCacheData[source.id] = parsedChannels;
+            delete newErrors[source.id];
+          } else {
+            newFailed.add(source.id);
+            newErrors[source.id] = 'M3U parsed but no channels found';
+          }
+        } catch (e: any) {
           console.error(`Error processing source ${source.label}:`, e);
-          newCacheData[source.id] = [];
+          newFailed.add(source.id);
+          newErrors[source.id] = e?.message || e?.toString() || 'Unknown fetch error';
         }
       }));
 
-      setSourceCache(prev => ({ ...prev, ...newCacheData }));
+      if (Object.keys(newCacheData).length > 0) {
+        setSourceCache(prev => ({ ...prev, ...newCacheData }));
+      }
+      setFailedSources(newFailed);
+      setSourceErrors(newErrors);
       setLoadingState(false);
     };
 
     syncPlaylists();
-  }, [sources, sourceCache]);
+  }, [sources, sourceCache, failedSources]);
 
   const allChannels = useMemo(() => {
     return sources
-      .filter(s => s.active && sourceCache[s.id])
+      .filter(s => s.active && Array.isArray(sourceCache[s.id]) && sourceCache[s.id].length > 0 && !failedSources.has(s.id))
       .flatMap(s => sourceCache[s.id].map(c => {
          const fallbackMap: any = { 'UK': 'GB', 'USA': 'US', 'GLOBAL': 'INT' };
          // Dynamic mapping with fetched map
          const finalCode = fallbackMap[c.rawCode] || countryMap[c.rawCode] || c.rawCode;
          return { ...c, countryCode: finalCode };
       }));
-  }, [sources, sourceCache, countryMap]);
+  }, [sources, sourceCache, countryMap, failedSources]);
+
+  // Migrate pins by name when channel IDs change (playlist updates)
+  useEffect(() => {
+    if (allChannels.length === 0 || Object.keys(channelProfiles).length === 0) return;
+    let changed = false;
+    const updated = { ...channelProfiles };
+    for (const savedId of Object.keys(updated)) {
+      const stillExists = allChannels.some((c: any) => c.id === savedId);
+      if (stillExists) continue;
+      const entry = updated[savedId];
+      if (entry.name) {
+        const nameMatch = allChannels.find((c: any) => c.name === entry.name);
+        if (nameMatch && !updated[nameMatch.id]) {
+          updated[nameMatch.id] = entry;
+          delete updated[savedId];
+          changed = true;
+          console.log(`[StreamOS] Migrated pin by name: "${entry.name}" (${savedId} -> ${nameMatch.id})`);
+        }
+      }
+    }
+    if (changed) setChannelProfiles(updated);
+  }, [allChannels, channelProfiles]);
 
   const meta = useMemo(() => {
     const uniqueCountryCodes = new Set();
@@ -828,7 +1192,17 @@ export default function App() {
   const filteredChannels = useMemo(() => {
     if (allChannels.length === 0) return [];
     return allChannels.filter((c: any) => {
+      // Hide geo-blocked/unavailable streams
+      if (hideGeoBlocked && blockedChannels.has(c.id)) return false;
+
+      // Pinned Only filter
+      if (filters.type === 'pinned' && !pinnedChannels.has(c.id)) return false;
+
       // Dynamic Match Filters
+      if (filters.type === 'custom') {
+        const srcObj = sources.find((s: any) => s.id === c.sourceId);
+        if (!srcObj || !srcObj.custom) return false;
+      }
       if (filters.type === 'category' && filters.value && c.category !== filters.value) return false;
       if (filters.type === 'country' && filters.value && c.countryCode !== filters.value) return false;
       if (filters.type === 'language' && filters.value && c.language !== filters.value) return false;
@@ -847,9 +1221,59 @@ export default function App() {
       }
       return true;
     });
-  }, [allChannels, filters]);
+  }, [allChannels, filters, hideGeoBlocked, blockedChannels, sources, pinnedChannels]);
 
-  const displayedChannels = useMemo(() => filteredChannels.slice(0, RENDER_LIMIT), [filteredChannels]);
+  const displayedChannels = useMemo(() => {
+    const sorted = [...filteredChannels].sort((a, b) => {
+      const aPinned = pinnedChannels.has(a.id) ? 1 : 0;
+      const bPinned = pinnedChannels.has(b.id) ? 1 : 0;
+      if (aPinned !== bPinned) return bPinned - aPinned;
+      const aWorking = workingChannels.has(a.id) ? 1 : 0;
+      const bWorking = workingChannels.has(b.id) ? 1 : 0;
+      return bWorking - aWorking;
+    });
+    const limit = filters.type === 'custom' ? Infinity : RENDER_LIMIT;
+    return sorted.slice(0, limit);
+  }, [filteredChannels, pinnedChannels, workingChannels]);
+
+  const getEPGKey = (ch: any): string | null => {
+    if (!ch) return null;
+    const name = ch.tvgName || ch.name;
+    return normalizeEPGName(name);
+  };
+
+  const currentProgram = useMemo(() => {
+    if (!activeChannel || Object.keys(epgCache).length === 0) return null;
+    const key = getEPGKey(activeChannel);
+    if (!key || !epgCache[key]) return null;
+    const now = Date.now();
+    const programs = epgCache[key];
+    for (let i = 0; i < programs.length; i++) {
+      if (now >= programs[i].start && now < programs[i].stop) return { ...programs[i], index: i };
+    }
+    return null;
+  }, [activeChannel, epgCache]);
+
+  const nextProgram = useMemo(() => {
+    if (!activeChannel || !currentProgram || Object.keys(epgCache).length === 0) return null;
+    const key = getEPGKey(activeChannel);
+    if (!key || !epgCache[key]) return null;
+    const programs = epgCache[key];
+    const nextIdx = currentProgram.index + 1;
+    if (nextIdx < programs.length) return programs[nextIdx];
+    return null;
+  }, [activeChannel, currentProgram, epgCache]);
+
+  const epgProgress = useMemo(() => {
+    if (!currentProgram) return 0;
+    const total = currentProgram.stop - currentProgram.start;
+    const elapsed = Date.now() - currentProgram.start;
+    return Math.min(100, Math.max(0, (elapsed / total) * 100));
+  }, [currentProgram]);
+
+  const formatProgTime = (ts: number): string => {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  };
 
   const channelListRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -936,6 +1360,16 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [displayedChannels, focusedIndex, showSettings]);
+
+  // Auto-fullscreen in Electron TV mode
+  useEffect(() => {
+    if ((window as any).electronAPI?.isElectron) {
+      const elem = document.documentElement;
+      if (elem.requestFullscreen) {
+        elem.requestFullscreen().catch(() => {});
+      }
+    }
+  }, []);
 
   const togglePlay = () => {
     vibrate(25);
@@ -1040,6 +1474,33 @@ export default function App() {
     setTimeout(() => setScreenshotMsg(''), 4000);
   };
 
+  const handleDownload = async () => {
+    if (!activeChannel) {
+      setScreenshotMsg('No active stream to download.');
+      setTimeout(() => setScreenshotMsg(''), 3000);
+      return;
+    }
+    const streamUrl = activeChannel.url;
+    const safeName = (activeChannel.name || 'stream').replace(/[^a-zA-Z0-9]/g, '_');
+    const isElectron = !!(window as any).electronAPI?.isElectron;
+
+    if (isElectron) {
+      const filePath = await (window as any).electronAPI.getFilePath(`${safeName}.m3u8`);
+      if (!filePath) return;
+      const result = await (window as any).electronAPI.downloadStream({ url: streamUrl, filename: `${safeName}.m3u8` });
+      setScreenshotMsg(result.success ? `Downloaded to ${result.path}` : `Download failed: ${result.reason}`);
+    } else {
+      const a = document.createElement('a');
+      a.href = streamUrl;
+      a.download = `${safeName}.m3u8`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setScreenshotMsg('Stream URL saved as .m3u8');
+    }
+    setTimeout(() => setScreenshotMsg(''), 4000);
+  };
+
   const togglePiP = async () => {
     try {
       if (document.pictureInPictureElement) {
@@ -1110,6 +1571,12 @@ export default function App() {
     try {
       await fetch(channel.url, { method: 'HEAD', mode: 'no-cors' });
       setHealthCache((prev: any) => ({...prev, [channel.id]: 'online'}));
+      setWorkingChannels(prev => {
+        if (prev.has(channel.id)) return prev;
+        const next = new Set(prev);
+        next.add(channel.id);
+        return next;
+      });
     } catch (err) {
       setHealthCache((prev: any) => ({...prev, [channel.id]: 'offline'}));
     }
@@ -1117,6 +1584,58 @@ export default function App() {
 
   const toggleSource = (id) => {
     setSources(sources.map(s => s.id === id ? { ...s, active: !s.active } : s));
+  };
+
+  const [retryingSources, setRetryingSources] = useState<Set<string>>(() => new Set());
+
+  const retrySource = async (src: any) => {
+    setRetryingSources(prev => { const next = new Set(prev); next.add(src.id); return next; });
+    setFailedSources(prev => { const next = new Set(prev); next.delete(src.id); return next; });
+    setSourceErrors(prev => { const next = { ...prev }; delete next[src.id]; return next; });
+    try {
+      const text = await fetchWithFallback(src.url);
+      const lines = text.split(/\r?\n/);
+      const parsedChannels = [];
+      let currentChan = null;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (line.startsWith('#EXTINF:')) {
+          const name = line.split(',').pop().trim() || 'Unknown';
+          const countryMatch = line.match(/tvg-country="([^"]*)"/i);
+          const categoryMatch = line.match(/group-title="([^"]*)"/i);
+          const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+          const languageMatch = line.match(/tvg-language="([^"]*)"/i);
+          const tvgIdMatch = line.match(/tvg-id="([^"]*)"/i);
+          const tvgNameMatch = line.match(/tvg-name="([^"]*)"/i);
+          let rawCode = countryMatch ? countryMatch[1].split(/[,;]/)[0].trim().toUpperCase() : '';
+          if (!rawCode && categoryMatch) {
+            const groupTitle = categoryMatch[1].trim().toUpperCase();
+            if (groupTitle.length === 2 && /^[A-Z]{2}$/.test(groupTitle)) rawCode = groupTitle;
+          }
+          currentChan = {
+            id: `${src.id}-${i}`, sourceId: src.id, name,
+            rawCode, category: categoryMatch ? categoryMatch[1].trim() : '',
+            language: languageMatch ? languageMatch[1].trim() : '',
+            logo: logoMatch ? logoMatch[1].trim() : null,
+            tvgId: tvgIdMatch ? tvgIdMatch[1].trim() : null,
+            tvgName: tvgNameMatch ? tvgNameMatch[1].trim() : null,
+          };
+        } else if (line && !line.startsWith('#')) {
+          if (currentChan) { currentChan.url = line.trim(); parsedChannels.push(currentChan); currentChan = null; }
+        }
+      }
+      if (parsedChannels.length > 0) {
+        setSourceCache(prev => ({ ...prev, [src.id]: parsedChannels }));
+      } else {
+        setFailedSources(prev => { const next = new Set(prev); next.add(src.id); return next; });
+        setSourceErrors(prev => ({ ...prev, [src.id]: 'M3U parsed but no channels found' }));
+      }
+    } catch (e: any) {
+      console.error(`Error retrying source ${src.label}:`, e);
+      setFailedSources(prev => { const next = new Set(prev); next.add(src.id); return next; });
+      setSourceErrors(prev => ({ ...prev, [src.id]: e?.message || e?.toString() || 'Unknown fetch error' }));
+    }
+    setRetryingSources(prev => { const next = new Set(prev); next.delete(src.id); return next; });
   };
 
   const deleteSource = (id) => {
@@ -1147,6 +1666,8 @@ export default function App() {
 
   const typeOptions = [
     { value: 'all', label: 'All Channels' },
+    { value: 'pinned', label: 'Pinned Only' },
+    { value: 'custom', label: 'Custom Sources' },
     { value: 'category', label: 'By Category' },
     { value: 'language', label: 'By Language' },
     { value: 'country', label: 'By Country' },
@@ -1159,6 +1680,8 @@ export default function App() {
       case 'language': return meta.languages;
       case 'country': return meta.countries;
       case 'source': return meta.sources;
+      case 'custom': return [{ value: 'true', label: 'Custom Sources Only' }];
+      case 'pinned': return [{ value: 'true', label: 'Show All Pinned' }];
       default: return [];
     }
   };
@@ -1169,6 +1692,8 @@ export default function App() {
        case 'language': return <Icons.Type />;
        case 'country': return <Icons.Globe />;
        case 'source': return <Icons.Radio />;
+       case 'custom': return <Icons.Database />;
+       case 'pinned': return <Icons.Pin />;
        default: return <Icons.Database />;
      }
   };
@@ -1214,9 +1739,20 @@ export default function App() {
 
       {/* Main Status OSD */}
       {!activeChannel ? (
-        <div className="absolute inset-0 flex items-center justify-center z-0 pointer-events-none prevent-select">
-          <Icons.TV />
-          <span className="ml-4 text-3xl font-light tracking-wide opacity-50">Select a stream</span>
+        <div className="absolute inset-0 flex items-center justify-center z-0 pointer-events-none prevent-select flex-col gap-4">
+          <div className="flex items-center">
+            <Icons.TV />
+            <span className="ml-4 text-3xl font-light tracking-wide opacity-50">Select a stream</span>
+          </div>
+          {isTvMode && (
+            <div className="flex items-center gap-3 text-sm text-white/30 tracking-wider">
+              <span className="flex items-center gap-1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6"></polyline></svg> Navigate</span>
+              <span className="w-1 h-1 rounded-full bg-white/20"></span>
+              <span className="flex items-center gap-1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6"></polyline></svg> Select</span>
+              <span className="w-1 h-1 rounded-full bg-white/20"></span>
+              <span className="flex items-center gap-1">Enter Watch</span>
+            </div>
+          )}
         </div>
       ) : (
         <div className={`absolute z-10 flex flex-col items-end pointer-events-none drop-shadow-lg ui-layer ${isMobile ? 'top-6 right-6' : 'top-8 right-8'}`}>
@@ -1231,6 +1767,11 @@ export default function App() {
                </span>
             )}
             {(playerStatus === 'PLAYING' || playerStatus === 'PAUSED') && <span className="w-2.5 h-2.5 rounded-full bg-green-400 animate-pulse shadow-[0_0_10px_rgba(74,222,128,1)]" title="Stream is Live"></span>}
+            {bufferPercent > 0 && (playerStatus === 'PLAYING' || playerStatus === 'BUFFERING') && (
+              <span className={`text-xs font-mono font-bold tracking-tight tabular-nums ${playerStatus === 'BUFFERING' ? 'text-yellow-400' : 'text-green-400'}`}>
+                {isLiveStream ? `${bufferPercent}s` : `${bufferPercent}%`}
+              </span>
+            )}
             <span className={`font-bold tracking-widest ${playerStatus === 'STREAM UNAVAILABLE' ? 'text-red-400 drop-shadow-[0_0_8px_rgba(248,113,113,0.8)]' : 'text-white'}`}>{playerStatus === 'PAUSED - CLICK TO PLAY' ? 'PAUSED' : playerStatus}</span>
           </div>
         </div>
@@ -1299,7 +1840,63 @@ export default function App() {
             <button onClick={handleScreenshot} className="text-white hover:text-purple-400 transition transform hover:scale-110 active:scale-90" title="Take Screenshot">
               <Icons.Camera />
             </button>
+            <button onClick={handleDownload} className="text-white hover:text-green-400 transition transform hover:scale-110 active:scale-90" title="Download Stream URL">
+              <Icons.Download />
+            </button>
           </div>
+        </div>
+      )}
+
+      {/* EPG Bar - Current & Next Program */}
+      {activeChannel && currentProgram && (
+        <div className={`absolute bottom-0 left-0 right-0 z-20 ui-layer transition-all duration-700 ${isIdle ? 'opacity-0 translate-y-4 pointer-events-none' : 'opacity-100 translate-y-0'}`}>
+          <div className="epg-bar px-6 py-3">
+            <div className="max-w-3xl">
+              <div className="flex items-center gap-2 text-xs text-gray-400 uppercase tracking-widest mb-1.5">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+                Now Playing
+              </div>
+              <div className="flex items-end justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="text-base font-medium text-white truncate">{currentProgram.title}</div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">
+                    {formatProgTime(currentProgram.start)} – {formatProgTime(currentProgram.stop)}
+                    {currentProgram.desc && <span className="ml-3 text-gray-500 truncate inline-block max-w-[400px] align-bottom">{currentProgram.desc}</span>}
+                  </div>
+                  <div className="epg-progress-track mt-2 max-w-[400px]">
+                    <div className="epg-progress-fill" style={{ width: `${epgProgress}%` }}></div>
+                  </div>
+                </div>
+                {nextProgram && (
+                  <div className="text-right shrink-0 hidden sm:block">
+                    <div className="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Next</div>
+                    <div className="text-sm text-gray-300 truncate max-w-[250px]">{nextProgram.title}</div>
+                    <div className="text-[10px] text-gray-500 mt-0.5">{formatProgTime(nextProgram.start)}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Window Control Buttons (Electron) */}
+      {(window as any).electronAPI?.isElectron && (
+        <div className="absolute top-0 right-0 z-[60] flex gap-1 p-2">
+          <button
+            onClick={() => (window as any).electronAPI.minimizeWindow()}
+            className="w-10 h-10 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 rounded-lg transition"
+            title="Minimize"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          </button>
+          <button
+            onClick={() => (window as any).electronAPI.closeWindow()}
+            className="w-10 h-10 flex items-center justify-center text-white/60 hover:text-red-400 hover:bg-red-500/20 rounded-lg transition"
+            title="Close"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
         </div>
       )}
 
@@ -1406,21 +2003,33 @@ export default function App() {
                />
              </div>
              
-             <div className={`flex flex-col gap-1.5 transition-opacity duration-300 ${filters.type === 'all' ? 'opacity-30 pointer-events-none' : 'opacity-100'}`}>
-               <label className="text-[11px] text-[var(--text-muted)] font-medium uppercase tracking-wider pl-1">Filter</label>
-               <SearchableSelect 
-                 icon={<Icons.Filter />}
-                 placeholder={filters.type === 'all' ? "All" : "Select Filter..."}
-                 options={filters.type === 'all' ? [{value: '', label: 'All'}] : getOptionsForType()}
-                 value={filters.value}
+              <div className={`flex flex-col gap-1.5 transition-opacity duration-300 ${filters.type === 'all' || filters.type === 'custom' || filters.type === 'pinned' ? 'opacity-30 pointer-events-none' : 'opacity-100'}`}>
+                <label className="text-[11px] text-[var(--text-muted)] font-medium uppercase tracking-wider pl-1">Filter</label>
+                <SearchableSelect 
+                  icon={<Icons.Filter />}
+                  placeholder={filters.type === 'all' || filters.type === 'custom' || filters.type === 'pinned' ? "All" : "Select Filter..."}
+                  options={filters.type === 'all' || filters.type === 'custom' ? [{value: '', label: 'All'}] : getOptionsForType()}
+                  value={filters.value}
                  onChange={(val: any) => setFilters({...filters, value: val})}
                />
              </div>
           </div>
 
           <div className="text-[11px] text-[var(--text-muted)] pt-1 flex justify-between items-center uppercase tracking-wider font-semibold">
-            <span>{filteredChannels.length} Streams Indexed</span>
-            {loadingState && <div className="loader-spinner w-3 h-3 border-2"></div>}
+            <span>{filteredChannels.length} Streams Indexed{pinnedChannels.size > 0 ? ` \u00B7 ${pinnedChannels.size} Pinned` : ''}</span>
+            <div className="flex items-center gap-3">
+              {blockedChannels.size > 0 && (
+                <button
+                  onClick={() => setHideGeoBlocked(!hideGeoBlocked)}
+                  className={`flex items-center gap-1.5 text-[10px] transition ${hideGeoBlocked ? 'text-red-400' : 'text-gray-500 hover:text-white'}`}
+                  title={hideGeoBlocked ? `${blockedChannels.size} blocked streams hidden - click to reveal` : 'Click to hide blocked streams'}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${hideGeoBlocked ? 'bg-red-400 animate-pulse' : 'bg-gray-500'}`}></span>
+                  {blockedChannels.size} Blocked
+                </button>
+              )}
+              {loadingState && <div className="loader-spinner w-3 h-3 border-2"></div>}
+            </div>
           </div>
         </div>
 
@@ -1465,8 +2074,8 @@ export default function App() {
 
                     {/* Compact Info */}
                     <div className="flex-1 min-w-0">
-                      <div className="font-medium text-[13px] truncate leading-tight mb-1 text-white/90 flex justify-between items-center pr-2">
-                        <span className="truncate flex items-center gap-2">
+                      <div className="font-medium text-[13px] truncate leading-tight mb-1 text-white/90 flex justify-between items-center pr-2 gap-1">
+                        <span className="truncate flex items-center gap-1.5 min-w-0">
                           {activeChannel?.id === channel.id && playerStatus === 'PLAYING' && (
                             <span className="flex items-end gap-[2px] h-3 w-3 shrink-0">
                               <span className="w-[2px] bg-green-400 animate-[bounce_0.8s_infinite] h-full"></span>
@@ -1474,19 +2083,49 @@ export default function App() {
                               <span className="w-[2px] bg-green-400 animate-[bounce_1s_infinite] h-4/5"></span>
                             </span>
                           )}
-                          {channel.name}
+                          {workingChannels.has(channel.id) && !(activeChannel?.id === channel.id && playerStatus === 'PLAYING') && (
+                            <span className="w-2 h-2 rounded-full bg-green-500 shrink-0 shadow-[0_0_6px_rgba(74,222,128,0.8)]" title="Verified working"></span>
+                          )}
+                          {pinnedChannels.has(channel.id) && (
+                            <span className="text-yellow-500 shrink-0" title="Pinned"><Icons.Pin /></span>
+                          )}
+                          <span className="truncate">{channel.name}</span>
                         </span>
-                        <button 
-                          onClick={(e) => pingHealth(e, channel)}
-                          className={`shrink-0 ml-2 rounded flex items-center justify-center transition
-                            ${healthCache[channel.id] === 'online' ? 'text-green-400' : 
-                              healthCache[channel.id] === 'offline' ? 'text-red-500' : 
-                              healthCache[channel.id] === 'checking' ? 'text-yellow-400 animate-pulse' : 
-                              'text-white/20 hover:text-white/50'}`}
-                          title="Ping Stream Health"
-                        >
-                          <Icons.Check />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!activeChannel && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setActiveChannel(channel); }}
+                              className="rounded flex items-center justify-center text-green-400 hover:text-green-300 transition animate-pulse"
+                              title="Watch this channel"
+                            >
+                              <Icons.Play />
+                            </button>
+                          )}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                              setPinPopover(prev => prev?.id === channel.id ? null : { id: channel.id, name: channel.name, top: rect.bottom + 4, left: Math.max(4, rect.left - 80) });
+                              setShowNewProfile(false);
+                              setNewProfileInput('');
+                            }}
+                            className={`rounded flex items-center justify-center transition ${pinnedChannels.has(channel.id) ? 'text-yellow-500 hover:text-yellow-400' : 'text-white/10 hover:text-white/40'}`}
+                            title={pinnedChannels.has(channel.id) ? 'Edit profiles' : 'Save to profile'}
+                          >
+                            <Icons.Pin />
+                          </button>
+                          <button 
+                            onClick={(e) => pingHealth(e, channel)}
+                            className={`rounded flex items-center justify-center transition
+                              ${healthCache[channel.id] === 'online' ? 'text-green-400' : 
+                                healthCache[channel.id] === 'offline' ? 'text-red-500' : 
+                                healthCache[channel.id] === 'checking' ? 'text-yellow-400 animate-pulse' : 
+                                'text-white/10 hover:text-white/40'}`}
+                            title="Ping Stream Health"
+                          >
+                            <Icons.Check />
+                          </button>
+                        </div>
                       </div>
                       <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1.5 truncate uppercase tracking-wide">
                         {countryDetails.flagCode ? (
@@ -1577,8 +2216,22 @@ export default function App() {
                             {src.label} {src.custom && <span className="ml-2 text-[9px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded tracking-widest uppercase align-middle">Custom</span>}
                           </div>
                           <div className={`text-[10px] truncate mt-0.5 transition ${src.active ? 'text-gray-400' : 'text-gray-700'}`}>{src.url}</div>
+                          {sourceErrors[src.id] && (
+                            <div className="text-[9px] text-red-400/80 truncate mt-0.5" title={sourceErrors[src.id]}>{sourceErrors[src.id]}</div>
+                          )}
                         </div>
                         <div className="flex items-center gap-4 shrink-0">
+                          {retryingSources.has(src.id) ? (
+                            <span className="text-yellow-400 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap animate-pulse">Loading...</span>
+                          ) : failedSources.has(src.id) ? (
+                            <button
+                              onClick={() => retrySource(src)}
+                              className="px-2 py-1 bg-red-500/20 hover:bg-green-500/20 text-red-400 hover:text-green-400 rounded-lg transition text-[10px] font-bold uppercase tracking-wider whitespace-nowrap border border-red-500/30 hover:border-green-500/30"
+                              title="Retry this source"
+                            >
+                              Retry
+                            </button>
+                          ) : null}
                           {src.custom && (
                             <button onClick={() => deleteSource(src.id)} className="text-gray-600 opacity-0 group-hover:opacity-100 hover:text-red-400 transition" title="Delete Source">
                               <Icons.Trash />
@@ -1702,6 +2355,47 @@ export default function App() {
                   </div>
 
                   <div className="space-y-3 pt-6 border-t border-white/5">
+                    <label className="text-sm font-bold text-white uppercase tracking-wider block text-red-400">Geo-Blocked Streams</label>
+                    <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 flex justify-between items-center">
+                      <div className="pr-4">
+                        <h4 className="text-sm font-medium text-white">Blocked Streams: {blockedChannels.size}</h4>
+                        <p className="text-xs text-red-300/70 mt-1">Streams that failed to load (likely geo-blocked) are automatically tracked. Permanently remove them from your source cache.</p>
+                      </div>
+                      <button
+                        onClick={() => {
+                          if (blockedChannels.size === 0) return;
+                          const blocked = blockedChannels;
+                          const newCache = { ...sourceCache };
+                          Object.keys(newCache).forEach(srcId => {
+                            newCache[srcId] = newCache[srcId].filter((ch: any) => !blocked.has(ch.id));
+                          });
+                          setSourceCache(newCache);
+                          setBlockedChannels(new Set());
+                          if (activeChannel && blocked.has(activeChannel.id)) {
+                            setActiveChannel(null);
+                          }
+                        }}
+                        className={`px-4 py-2 rounded-lg text-xs font-bold transition shrink-0 ${blockedChannels.size === 0 ? 'bg-gray-800 text-gray-600 cursor-not-allowed' : 'bg-red-500/20 hover:bg-red-500/40 text-red-300 border border-red-500/30'}`}
+                        disabled={blockedChannels.size === 0}
+                      >
+                        Remove All ({blockedChannels.size})
+                      </button>
+                    </div>
+                    <div className="flex justify-between items-center bg-black/40 rounded-xl p-3 border border-[rgba(255,255,255,0.03)] hover:bg-white/5 transition">
+                      <div className="pr-4">
+                        <div className="text-sm font-medium text-white">Auto-Hide Blocked Streams</div>
+                        <div className="text-[10px] text-gray-500 mt-1">When enabled, blocked streams are hidden from the channel list. Toggle off to reveal them.</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        className="toggle-switch shadow-inner shrink-0"
+                        checked={hideGeoBlocked}
+                        onChange={() => setHideGeoBlocked(!hideGeoBlocked)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-6 border-t border-white/5">
                     <label className="text-sm font-bold text-white uppercase tracking-wider block text-red-400">Danger Zone</label>
                     <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 flex justify-between items-center">
                        <div>
@@ -1710,7 +2404,7 @@ export default function App() {
                        </div>
                        <button 
                          onClick={() => {
-                           ['streamos_sources','streamos_filters','streamos_sidebarWidth','streamos_volume','streamos_isMuted','streamos_activeChannel','streamos_selectedQuality','streamos_autoResume','streamos_dataSaver','streamos_videoFit'].forEach(c => {
+                            ['streamos_sources','streamos_filters','streamos_sidebarWidth','streamos_volume','streamos_isMuted','streamos_activeChannel','streamos_selectedQuality','streamos_autoResume','streamos_dataSaver','streamos_videoFit','streamos_blocked','streamos_hideBlocked','streamos_pinned','streamos_profiles','streamos_channelProfiles','streamos_working','streamos_failed'].forEach(c => {
                              localStorage.removeItem(c);
                              document.cookie = c + "=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
                            });
@@ -1735,6 +2429,82 @@ export default function App() {
                 <div className="w-1.5 h-1.5 rounded-full bg-white/50"></div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pin Profile Popover */}
+      {pinPopover && (
+        <div
+          ref={pinPopoverRef}
+          style={{ position: 'fixed', top: pinPopover.top, left: pinPopover.left, zIndex: 9999 }}
+          className="bg-[#15151f] border border-white/10 rounded-xl shadow-2xl p-3 min-w-[180px] max-w-[240px]"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="text-[10px] font-bold text-white/50 uppercase tracking-wider mb-2 truncate">{pinPopover.name}</div>
+          {profileNames.map(name => {
+            const checked = (channelProfiles[pinPopover.id]?.profiles || []).includes(name);
+            return (
+              <label key={name} className="flex items-center gap-2 py-1 px-1 hover:bg-white/5 rounded cursor-pointer group">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => {
+                    setChannelProfiles(prev => {
+                      const next = { ...prev };
+                      const entry = next[pinPopover.id] || { profiles: [], name: pinPopover.name };
+                      const current = entry.profiles;
+                      if (current.includes(name)) {
+                        const filtered = current.filter((n: string) => n !== name);
+                        if (filtered.length === 0) {
+                          const { [pinPopover.id]: _, ...rest } = next;
+                          return rest;
+                        }
+                        next[pinPopover.id] = { ...entry, profiles: filtered };
+                      } else {
+                        next[pinPopover.id] = { ...entry, profiles: [...current, name] };
+                      }
+                      return next;
+                    });
+                  }}
+                  className="accent-yellow-500 w-3 h-3"
+                />
+                <span className="text-xs text-white/80 group-hover:text-white">{name}</span>
+              </label>
+            );
+          })}
+          <div className="mt-2 pt-2 border-t border-white/5">
+            {showNewProfile ? (
+              <div className="flex gap-1">
+                <input
+                  value={newProfileInput}
+                  onChange={e => setNewProfileInput(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && newProfileInput.trim()) {
+                      const trimmed = newProfileInput.trim();
+                      setProfileNames((prev: string[]) => prev.includes(trimmed) ? prev : [...prev, trimmed]);
+                      setChannelProfiles((prev: Record<string, { profiles: string[], name: string }>) => {
+                        const entry = prev[pinPopover.id] || { profiles: [], name: pinPopover.name };
+                        return { ...prev, [pinPopover.id]: { ...entry, profiles: [...entry.profiles, trimmed] } };
+                      });
+                      setNewProfileInput('');
+                      setShowNewProfile(false);
+                    }
+                    if (e.key === 'Escape') { setShowNewProfile(false); setNewProfileInput(''); }
+                  }}
+                  placeholder="New profile..."
+                  className="flex-1 bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white outline-none focus:border-yellow-500/50"
+                  autoFocus
+                />
+              </div>
+            ) : (
+              <button
+                onClick={e => { e.stopPropagation(); setShowNewProfile(true); }}
+                className="text-[11px] text-yellow-400/70 hover:text-yellow-300 transition"
+              >
+                + New Profile
+              </button>
+            )}
           </div>
         </div>
       )}

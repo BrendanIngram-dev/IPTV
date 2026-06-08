@@ -1,0 +1,84 @@
+#EXTM3U
+
+# IPTV-org Sports - F1 Channel (US)
+#EXTINF:-1 tvg-id="F1Channel" tvg-name="F1 Channel" group-title="Motorsport",F1 Channel (1080p)
+https://amg12058-c15studio-amg12058c1-lg-us-5787.playouts.now.amagi.tv/playlist.m3u8
+
+# Sky Sports F1 - via Colombian CDN
+#EXTINF:-1 tvg-id="SkySportsF1" tvg-name="Sky Sports F1" group-title="UK",Sky Sports F1 (HD)
+http://hlslive.lcdn.une.net.co/SkySportsF1HD/playlist.m3u8
+
+# Sky Sports F1 - alternative server
+#EXTINF:-1 tvg-id="SkySportsF1UK" tvg-name="Sky Sports F1" group-title="UK",Sky Sports F1 (alt)
+http://146.190.14.235:8080/live/skyf1/index.m3u8
+
+# ServusTV (Austria) - broadcasts F1 free
+#EXTINF:-1 tvg-id="ServusTV" tvg-name="ServusTV" group-title="Austria",ServusTV
+https://servustv3.akamaized.net/hls/live/2024520/ServusTV3/master.m3u8
+
+# ServusTV - proxy relay
+#EXTINF:-1 tvg-id="ServusTVAT" tvg-name="ServusTV" group-title="Austria",ServusTV (proxy)
+http://51.210.199.43:8081/servustv/index.m3u8
+
+# CCTV-5 (China) - sometimes broadcasts F1
+#EXTINF:-1 tvg-id="CCTV5" tvg-name="CCTV-5" group-title="China",CCTV-5 体育
+http://192.151.150.154/live/cctv5hd.m3u8
+
+# CCTV-5+ (China) - sports plus, carries F1 sometimes
+#EXTINF:-1 tvg-id="CCTV5Plus" tvg-name="CCTV-5+" group-title="China",CCTV-5+
+http://192.151.150.154/live/cctv5p.m3u8
+
+# RTL (Germany) - sometimes broadcasts F1
+#EXTINF:-1 tvg-id="RTLDE" tvg-name="RTL" group-title="Germany",RTL
+https://rtlplusm3u8.akamaized.net/stream.m3u8
+
+# RTL - proxy relay
+#EXTINF:-1 tvg-id="RTLDE" tvg-name="RTL" group-title="Germany",RTL (proxy)
+http://51.210.199.45:8081/rtl/index.m3u8
+
+# Note: Apple TV is now the exclusive US F1 broadcaster (since 2025).
+# ESPN no longer carries F1 in the US. Old ESPN URLs kept for non-F1 content.
+
+# beIN SPORTS XTRA (IPTV-org) - carries F1 in MENA/Asia
+#EXTINF:-1 tvg-id="beINSPORTSXTRA" tvg-name="beIN SPORTS XTRA" group-title="Sports",beIN SPORTS XTRA
+https://bein-xtra-bein.amagi.tv/playlist.m3u8
+
+# ESPN (US) - no longer carries F1 (Apple TV exclusive), kept for other sports
+#EXTINF:-1 tvg-id="ESPN" tvg-name="ESPN" group-title="USA",ESPN
+http://free.fullstreaming.cc/espn.m3u8
+
+# ESPN - alt relay
+#EXTINF:-1 tvg-id="ESPNUS" tvg-name="ESPN US" group-title="USA",ESPN (alt)
+http://146.190.14.235:8080/live/espn/index.m3u8
+
+# ESPN Deportes (Spanish-language US sports)
+#EXTINF:-1 tvg-id="ESPNDeportes" tvg-name="ESPN Deportes" group-title="USA",ESPN Deportes
+http://Tdo@origin.thetvapp.to/hls/espn-deportes/mono.m3u8
+
+# RAI Sport HD (Italy) - free-to-air, broadcasts F1
+#EXTINF:-1 tvg-id="RaiSport" tvg-name="Rai Sport HD" group-title="Italy",Rai Sport HD
+https://srv1.adriatelekom.com/RaiSport/index.m3u8
+
+# Sportitalia - carries F1 sometimes
+#EXTINF:-1 tvg-id="Sportitalia" tvg-name="Sportitalia" group-title="Italy",Sportitalia
+https://edge-001.streamup.eu/sportitalia/sihd_abr/playlist.m3u8
+
+# More Than Sports TV (Germany) - German sports channel
+#EXTINF:-1 tvg-id="MoreThanSportsTV" tvg-name="More Than Sports TV" group-title="Germany",More Than Sports TV
+https://mts1.iptv-playoutcenter.de/mts/mts-web/playlist.m3u8
+
+# RACER International (IPTV-org)
+#EXTINF:-1 tvg-id="RACERInternational" tvg-name="RACER International" group-title="Motorsport",RACER International
+https://amg00378-mavtv-amg00378c2-rakuten-us-1048.playouts.now.amagi.tv/playlist/amg00378-mavtvfast-motorsportsnetwork-rakutenus/playlist.m3u8
+
+# Racer Network (IPTV-org)
+#EXTINF:-1 tvg-id="RacerNetwork" tvg-name="Racer Network" group-title="Motorsport",Racer Network
+https://amg00378-mavtv-amg00378c2-samsung-au-1790.playouts.now.amagi.tv/playlist/amg00378-mavtvfast-motorsportsnetwork-samsungau/playlist.m3u8
+
+# Racer Select (IPTV-org)
+#EXTINF:-1 tvg-id="RacerSelect" tvg-name="Racer Select" group-title="Motorsport",Racer Select
+https://amg00378-amg00378c4-freelivesports-emea-5637.playouts.now.amagi.tv/playlist.m3u8
+
+# Rally TV (IPTV-org)
+#EXTINF:-1 tvg-id="RallyTV" tvg-name="Rally TV" group-title="Motorsport",Rally TV
+https://rally-tv-live.akamaized.net/hls/live/2117704/RallyTV-Pri/master.m3u8
