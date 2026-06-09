@@ -245,6 +245,7 @@ const Icons = {
   Fullscreen: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>,
   Pin: () => <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>,
   Download: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>,
+  Copy: (props: any) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>,
 };
 
   const VideoPlayer = ({ channel, onStatus, setAvailableQualities, currentQuality, videoRef, setIsPlaying, dataSaver, videoFit }: any) => {
@@ -595,7 +596,11 @@ export default function App() {
     return saved || [];
   });
 
-  const [sourceCache, setSourceCache] = useState<any>({});
+  const [sourceCache, setSourceCache] = useState<any>(() => {
+    const cached = getCookie('streamos_sourceCache', null);
+    if (cached && typeof cached === 'object' && !Array.isArray(cached)) return cached;
+    return {};
+  });
   const [loadingState, setLoadingState] = useState(false);
   const [filters, setFilters] = useState(() => getCookie('streamos_filters', { type: 'all', value: '', search: '' }));
   const [activeChannel, setActiveChannel] = useState<any>(() => {
@@ -632,6 +637,37 @@ export default function App() {
         setWorldCountriesList(list);
       })
       .catch(console.error);
+  }, []);
+
+  // Startup cache corruption auto-recovery
+  useEffect(() => {
+    const STORAGE_KEYS = [
+      'streamos_sources', 'streamos_sourceCache', 'streamos_filters',
+      'streamos_activeChannel', 'streamos_channelProfiles', 'streamos_pinned',
+      'streamos_blocked', 'streamos_working', 'streamos_failed',
+      'streamos_sourceHealth', 'streamos_profiles'
+    ];
+    const crashed = localStorage.getItem('streamos_crash_marker');
+    if (crashed === 'true') {
+      console.warn('[StreamOS] Previous crash detected, clearing corrupt cache entries...');
+      STORAGE_KEYS.forEach(key => {
+        try {
+          const val = localStorage.getItem(key);
+          if (val !== null) {
+            JSON.parse(val);
+          }
+        } catch {
+          console.warn('[StreamOS] Removing corrupt cache:', key);
+          localStorage.removeItem(key);
+        }
+      });
+      localStorage.removeItem('streamos_crash_marker');
+    }
+    // Mark startup, clear on success after render
+    localStorage.setItem('streamos_crash_marker', 'true');
+    Promise.resolve().then(() => {
+      localStorage.removeItem('streamos_crash_marker');
+    });
   }, []);
 
   useEffect(() => {
@@ -712,6 +748,7 @@ export default function App() {
   const [newSourceLabel, setNewSourceLabel] = useState('');
   const [newSourceUrl, setNewSourceUrl] = useState('');
   const [settingsTab, setSettingsTab] = useState('sources');
+  const [copiedStreamId, setCopiedStreamId] = useState<string | null>(null);
 
   // Video Controls State
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -733,27 +770,36 @@ export default function App() {
   // channelId -> { profiles: string[], name: string }
   // name is stored alongside profiles so pins survive playlist changes
   const [channelProfiles, setChannelProfiles] = useState<Record<string, { profiles: string[], name: string }>>(() => {
-    const existing = getCookie('streamos_channelProfiles', null);
-    if (existing) {
-      const values = Object.values(existing);
-      if (values.length > 0) {
-        const first = values[0];
-        // Old flat format: string[]
-        if (Array.isArray(first)) {
-          const migrated: Record<string, { profiles: string[], name: string }> = {};
-          for (const [id, profiles] of Object.entries(existing)) {
-            migrated[id] = { profiles: profiles as string[], name: '' };
+    try {
+      const existing = getCookie('streamos_channelProfiles', null);
+      if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+        const values = Object.values(existing);
+        if (values.length > 0) {
+          const first = values[0];
+          if (Array.isArray(first)) {
+            const migrated: Record<string, { profiles: string[], name: string }> = {};
+            for (const [id, profiles] of Object.entries(existing)) {
+              migrated[id] = { profiles: profiles as string[], name: '' };
+            }
+            return migrated;
           }
-          return migrated;
+          return existing as Record<string, { profiles: string[], name: string }>;
         }
       }
-      return existing as Record<string, { profiles: string[], name: string }>;
+    } catch (e) {
+      console.warn('[StreamOS] Corrupt channelProfiles data detected, resetting:', e);
+      localStorage.removeItem('streamos_channelProfiles');
     }
-    const oldPinned: string[] = getCookie('streamos_pinned', []);
-    if (oldPinned.length > 0) {
-      const m: Record<string, { profiles: string[], name: string }> = {};
-      for (const id of oldPinned) m[id] = { profiles: [PROFILE_NAMES_DEFAULTS[0]], name: '' };
-      return m;
+    try {
+      const oldPinned: string[] = getCookie('streamos_pinned', []);
+      if (oldPinned.length > 0) {
+        const m: Record<string, { profiles: string[], name: string }> = {};
+        for (const id of oldPinned) m[id] = { profiles: [PROFILE_NAMES_DEFAULTS[0]], name: '' };
+        return m;
+      }
+    } catch (e) {
+      console.warn('[StreamOS] Corrupt pinned data detected, resetting:', e);
+      localStorage.removeItem('streamos_pinned');
     }
     return {};
   });
@@ -765,6 +811,12 @@ export default function App() {
   const [workingChannels, setWorkingChannels] = useState<Set<string>>(() => new Set(getCookie('streamos_working', [])));
   const [failedSources, setFailedSources] = useState<Set<string>>(() => new Set(getCookie('streamos_failed', [])));
   const [sourceErrors, setSourceErrors] = useState<Record<string, string>>(() => ({}));
+  const [sourceHealth, setSourceHealth] = useState<Record<string, boolean>>(() => {
+    const saved = getCookie('streamos_sourceHealth', null);
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  });
+  const [isValidating, setIsValidating] = useState(false);
+  const initialValidationDone = useRef(false);
   
   // Pin Profile Popover State
   const [pinPopover, setPinPopover] = useState<{ id: string; name: string; top: number; left: number } | null>(null);
@@ -823,6 +875,16 @@ export default function App() {
     `;
     document.head.appendChild(epgStyle);
     return () => { document.head.removeChild(styleSheet); document.head.removeChild(epgStyle); };
+  }, []);
+
+  // Pre-load HLS.js library eagerly so it's ready when user selects a channel
+  useEffect(() => {
+    if (!(window as any).Hls && !document.querySelector(`script[src="${HLS_URL}"]`)) {
+      const script = document.createElement('script');
+      script.src = HLS_URL;
+      script.async = true;
+      document.head.appendChild(script);
+    }
   }, []);
 
   // Normalize channel name for EPG matching
@@ -943,6 +1005,8 @@ export default function App() {
   useEffect(() => { setCookie('streamos_channelProfiles', channelProfiles); }, [channelProfiles]);
   useEffect(() => { setCookie('streamos_working', Array.from(workingChannels)); }, [workingChannels]);
   useEffect(() => { setCookie('streamos_failed', Array.from(failedSources)); }, [failedSources]);
+  useEffect(() => { setCookie('streamos_sourceCache', sourceCache); }, [sourceCache]);
+  useEffect(() => { setCookie('streamos_sourceHealth', sourceHealth); }, [sourceHealth]);
 
   // Close pin popover on outside click
   useEffect(() => {
@@ -1013,11 +1077,15 @@ export default function App() {
     throw new Error(`Failed to load data from ${url}`);
   };
 
+  const syncPlaylistsRef = useRef(false);
   useEffect(() => {
     const syncPlaylists = async () => {
+      if (syncPlaylistsRef.current) return;
+      syncPlaylistsRef.current = true;
+
       const activeSources = sources.filter(s => s.active);
       const toFetch = activeSources.filter(s => !sourceCache[s.id] && !failedSources.has(s.id));
-      if (toFetch.length === 0) return;
+      if (toFetch.length === 0) { syncPlaylistsRef.current = false; return; }
 
       setLoadingState(true);
       const newCacheData = {};
@@ -1094,10 +1162,11 @@ export default function App() {
       setFailedSources(newFailed);
       setSourceErrors(newErrors);
       setLoadingState(false);
+      syncPlaylistsRef.current = false;
     };
 
     syncPlaylists();
-  }, [sources, sourceCache, failedSources]);
+  }, [sources, failedSources]);
 
   const allChannels = useMemo(() => {
     return sources
@@ -1109,6 +1178,67 @@ export default function App() {
          return { ...c, countryCode: finalCode };
       }));
   }, [sources, sourceCache, countryMap, failedSources]);
+
+  // Stream validation: auto-detect sources with no working streams
+  useEffect(() => {
+    if (initialValidationDone.current) return;
+    if (allChannels.length === 0) return;
+
+    const unvalidated = sources.filter(
+      (s: any) => s.active && sourceCache[s.id]?.length > 0 && sourceHealth[s.id] === undefined
+    );
+    if (unvalidated.length === 0) {
+      initialValidationDone.current = true;
+      return;
+    }
+
+    initialValidationDone.current = true;
+    setIsValidating(true);
+
+    const validate = async () => {
+      const newHealth = { ...sourceHealth };
+      let changed = false;
+
+      for (const src of unvalidated) {
+        const channels = sourceCache[src.id];
+        const sample = channels.slice(0, Math.min(10, channels.length));
+        let found = false;
+
+        for (const ch of sample) {
+          try {
+            const ctrl = new AbortController();
+            const tm = setTimeout(() => ctrl.abort(), 8000);
+            await fetch(ch.url, { method: 'HEAD', mode: 'no-cors', signal: ctrl.signal });
+            clearTimeout(tm);
+            newHealth[src.id] = true;
+            found = true;
+            console.log(`[StreamOS] Source valid: ${src.label} (${ch.name} responded)`);
+            break;
+          } catch {
+            continue;
+          }
+        }
+
+        if (!found) {
+          newHealth[src.id] = false;
+          changed = true;
+          console.log(`[StreamOS] Source dead: ${src.label} - no working streams found`);
+        }
+      }
+
+      if (changed) {
+        setSourceHealth(newHealth);
+        setSources((prev: any[]) =>
+          prev.map((s: any) =>
+            s.active && newHealth[s.id] === false ? { ...s, active: false } : s
+          )
+        );
+      }
+      setIsValidating(false);
+    };
+
+    validate();
+  }, [allChannels.length, sources, sourceCache, sourceHealth]);
 
   // Migrate pins by name when channel IDs change (playlist updates)
   useEffect(() => {
@@ -1584,6 +1714,12 @@ export default function App() {
 
   const toggleSource = (id) => {
     setSources(sources.map(s => s.id === id ? { ...s, active: !s.active } : s));
+    // Clear health and allow re-validation when re-activating a dead source
+    const src = sources.find(s => s.id === id);
+    if (src && !src.active && sourceHealth[id] === false) {
+      setSourceHealth(prev => { const n = { ...prev }; delete n[id]; return n; });
+      initialValidationDone.current = false;
+    }
   };
 
   const [retryingSources, setRetryingSources] = useState<Set<string>>(() => new Set());
@@ -2028,6 +2164,7 @@ export default function App() {
                   {blockedChannels.size} Blocked
                 </button>
               )}
+              {isValidating && <span className="text-[10px] text-yellow-400 animate-pulse font-bold">Validating...</span>}
               {loadingState && <div className="loader-spinner w-3 h-3 border-2"></div>}
             </div>
           </div>
@@ -2194,6 +2331,12 @@ export default function App() {
               >
                 Playback & General
               </button>
+              <button 
+                onClick={() => setSettingsTab('streams')}
+                className={`pb-3 text-sm font-medium transition-all ${settingsTab === 'streams' ? 'text-white border-b-2 border-white' : 'text-gray-500 hover:text-gray-300'}`}
+              >
+                Stream Addresses
+              </button>
             </div>
 
             {/* Scrollable Settings Content */}
@@ -2212,8 +2355,11 @@ export default function App() {
                     {sources.map(src => (
                       <div key={src.id} className="flex justify-between items-center p-3 hover:bg-white/5 rounded-lg transition-colors group">
                         <div className="flex-1 min-w-0 pr-4">
-                          <div className={`text-sm font-medium truncate transition ${src.active ? 'text-white' : 'text-gray-600'}`}>
-                            {src.label} {src.custom && <span className="ml-2 text-[9px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded tracking-widest uppercase align-middle">Custom</span>}
+                          <div className={`text-sm font-medium truncate transition flex items-center gap-2 ${src.active ? 'text-white' : 'text-gray-600'}`}>
+                            {sourceHealth[src.id] === true && <span className="w-1.5 h-1.5 rounded-full bg-green-500 shrink-0" title="Verified working"></span>}
+                            {sourceHealth[src.id] === false && <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" title="No working streams"></span>}
+                            {src.label} {src.custom && <span className="text-[9px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded tracking-widest uppercase align-middle">Custom</span>}
+                            {sourceHealth[src.id] === false && <span className="text-[9px] bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded tracking-widest uppercase align-middle">Dead</span>}
                           </div>
                           <div className={`text-[10px] truncate mt-0.5 transition ${src.active ? 'text-gray-400' : 'text-gray-700'}`}>{src.url}</div>
                           {sourceErrors[src.id] && (
@@ -2339,7 +2485,6 @@ export default function App() {
                           onClick={() => setVideoFit('contain')} 
                           className={`flex items-center justify-center p-2 rounded transition-all ${videoFit === 'contain' ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/30' : 'text-gray-500 hover:text-white'}`}
                         >
-                          {/* Contain SVG icon: Shows video strictly bounded completely inside an outline */}
                           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="6" y="8" width="12" height="8" rx="1" fill="currentColor"/></svg>
                         </button>
                         <button 
@@ -2347,7 +2492,6 @@ export default function App() {
                           onClick={() => setVideoFit('cover')} 
                           className={`flex items-center justify-center p-2 rounded transition-all ${videoFit === 'cover' ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/30' : 'text-gray-500 hover:text-white'}`}
                         >
-                          {/* Cover SVG icon: Shows video overflowing boundary box */}
                           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2" strokeDasharray="4 2"/><rect x="1" y="2" width="22" height="20" rx="1" fill="currentColor"/></svg>
                         </button>
                       </div>
@@ -2404,7 +2548,7 @@ export default function App() {
                        </div>
                        <button 
                          onClick={() => {
-                            ['streamos_sources','streamos_filters','streamos_sidebarWidth','streamos_volume','streamos_isMuted','streamos_activeChannel','streamos_selectedQuality','streamos_autoResume','streamos_dataSaver','streamos_videoFit','streamos_blocked','streamos_hideBlocked','streamos_pinned','streamos_profiles','streamos_channelProfiles','streamos_working','streamos_failed'].forEach(c => {
+                             ['streamos_sources','streamos_filters','streamos_sidebarWidth','streamos_volume','streamos_isMuted','streamos_activeChannel','streamos_selectedQuality','streamos_autoResume','streamos_dataSaver','streamos_videoFit','streamos_blocked','streamos_hideBlocked','streamos_pinned','streamos_profiles','streamos_channelProfiles','streamos_working','streamos_failed','streamos_sourceHealth'].forEach(c => {
                              localStorage.removeItem(c);
                              document.cookie = c + "=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
                            });
@@ -2415,6 +2559,50 @@ export default function App() {
                          Nuke Everything
                        </button>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {settingsTab === 'streams' && (
+                <div className="space-y-4 animate-in slide-in-from-right-4 duration-300">
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
+                      All Stream Addresses <span className="px-2 py-0.5 bg-white/10 rounded-full text-[10px]">{allChannels.length}</span>
+                    </h3>
+                    <p className="text-xs text-gray-500">Click the copy button next to any stream URL to copy it for testing.</p>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-[50vh] overflow-y-auto custom-scrollbar pr-1">
+                    {allChannels.length === 0 ? (
+                      <div className="text-center py-16 text-gray-600">
+                        <Icons.TV />
+                        <p className="text-sm mt-3">No streams available. Add a stream source first.</p>
+                      </div>
+                    ) : (
+                      allChannels.map((ch: any) => (
+                        <div
+                          key={ch.id}
+                          className="flex items-start gap-2 p-2.5 bg-black/40 rounded-lg border border-[rgba(255,255,255,0.03)] hover:bg-white/5 transition group"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-medium text-white truncate">{ch.name}</div>
+                            <div className="text-[11px] text-gray-500 truncate mt-0.5 font-mono select-all">{ch.url}</div>
+                          </div>
+                          <button
+                            onClick={() => {
+                              navigator.clipboard.writeText(ch.url).then(() => {
+                                setCopiedStreamId(ch.id);
+                                setTimeout(() => setCopiedStreamId(null), 1500);
+                              }).catch(() => {});
+                            }}
+                            className="shrink-0 p-1.5 text-gray-500 hover:text-white hover:bg-white/10 rounded-md transition opacity-0 group-hover:opacity-100"
+                            title="Copy stream address"
+                          >
+                            {copiedStreamId === ch.id ? <Icons.Check /> : <Icons.Copy />}
+                          </button>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
               )}
