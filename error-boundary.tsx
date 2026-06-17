@@ -21,18 +21,14 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('App crashed:', error, errorInfo);
-    try { localStorage.setItem('streamos_crash_marker', 'true'); } catch {}
   }
 
-  handleClearCache = async () => {
+  handleClearCache = () => {
     localStorage.clear();
     if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map(r => r.unregister()));
-    }
-    if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map(k => caches.delete(k)));
+      navigator.serviceWorker.getRegistrations().then(regs =>
+        Promise.all(regs.map(r => r.unregister()))
+      );
     }
     window.location.reload();
   };
